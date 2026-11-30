@@ -9,15 +9,19 @@ Full write-up: [`report/final.pdf`](report/final.pdf).
 
 A vision transformer (ViT) cuts an image into a grid of patches and outputs one feature vector per patch. The common way to reuse a frozen ViT is to collapse those vectors into a single vector for the whole image (the CLS token or the mean of the patches) and train a linear classifier on it.
 
-We asked whether that works for small objects, such as a nodule on a chest X-ray, that cover less than one patch. To find out, we compared three ways of reading **the same saved features**:
+We asked whether that works for small objects, such as a nodule on a chest X-ray, that cover less than one patch. To find out, we ran each backbone once, saved its patch features, and compared three ways of reading **the same saved features**:
 
-| Read-out | What it uses | Role |
-|:---|:---|:---|
-| Global probe | One vector for the whole image (CLS or mean of patches) | The standard recipe |
-| Attention head | A small layer that learns which patches to weight, trained on image-level labels only | Our fix |
-| Oracle | Only the patches inside the ground-truth box | Upper bound: it needs box labels, so it is not a usable method |
+```mermaid
+flowchart LR
+    A["Image"] --> B["Frozen ViT<br/>(run once)"]
+    B --> C[("Saved patch<br/>features")]
+    C --> D["<b>Global probe</b><br/>one vector for the whole image<br/><i>the standard recipe</i>"]
+    C --> E["<b>Attention head</b><br/>learns which patches matter<br/><i>trained on image labels only</i>"]
+    C --> F["<b>Oracle</b><br/>only the patches in the true box<br/><i>upper bound: needs box labels</i>"]
+    D & E & F --> G{{"AUROC, split by object size"}}
+```
 
-The backbone is frozen and the features are computed once, so any difference between read-outs comes from the read-out itself. Scores are AUROC, where 0.5 is chance and 1.0 is perfect.
+Because the features are identical, any difference between read-outs comes from the read-out, not the backbone. The oracle is not a usable method, since it is told where the object is. It measures how much evidence the features contain. Scores are AUROC: 0.5 is chance and 1.0 is perfect.
 
 ## Main result
 
@@ -26,29 +30,49 @@ On small objects the information is in the patch features, but the single global
 | | COCO photos (4 backbones) | NIH chest X-ray | LUNA16 lung CT |
 |:---|:---:|:---:|:---:|
 | Global probe | 0.80 – 0.86 | 0.58 – 0.77 | 0.61 |
-| Attention head | 0.82 – 0.91 | 0.73 – 0.80 | not reported |
+| Attention head | 0.82 – 0.91 | 0.73 – 0.80 | 0.59 |
 | Oracle | 0.90 – 0.97 | 0.88 – 0.98 | 0.95 |
 | **Lost to pooling** (oracle − probe) | **≈ 0.1** | **≈ 0.2 – 0.3** | **≈ 0.34** |
 
-![AUROC against object size on COCO with DINOv2](report/figures/blindness_curve__dinov2_vitb14_reg__res224.png)
+<sub>On LUNA16 the head had only 1,330 training slices and does no better than the probe.</sub>
 
-<sub>COCO, DINOv2, 224 px. Object size grows to the right; the dotted line is one patch. Black is the oracle, green and purple are the attention heads, and the other lines are pooling-based probes. On large objects the read-outs bunch together near the top; they separate on small ones.</sub>
+```mermaid
+%%{init: {"xyChart": {"height": 340}, "themeVariables": {"xyChart": {"plotColorPalette": "#7c5cdb, #10a37f, #f28c28, #3b82f6"}}}}%%
+xychart-beta
+    title "COCO, DINOv2, 224 px: AUROC by object size"
+    x-axis "Object area as a share of the image" ["under 0.1%", "0.1-0.3%", "0.3-1%", "1-3%", "3-10%", "over 10%"]
+    y-axis "AUROC" 0.8 --> 1.0
+    line [0.973, 0.989, 0.992, 0.997, 0.998, 0.997]
+    line [0.899, 0.933, 0.951, 0.966, 0.982, 0.986]
+    line [0.862, 0.918, 0.928, 0.956, 0.978, 0.992]
+    line [0.832, 0.892, 0.912, 0.934, 0.963, 0.978]
+```
+
+🟪 Oracle · 🟩 Attention head · 🟧 Mean probe · 🟦 CLS probe <sub>(y-axis starts at 0.8; one patch is about 0.4 % of the image)</sub>
+
+**How to read it.** On large objects (right) every read-out scores 0.98–0.99, so a global vector is fine. As objects shrink below one patch (left), the oracle holds at 0.97 while the global probes fall to 0.83–0.86. The features did not lose the object. The averaging step did.
 
 ## Findings
 
-1. **The evidence survives the backbone.** On COCO objects smaller than 0.1 % of the image, the oracle scores 0.90–0.97 across DINOv2, CLIP, SigLIP and DINO. The best global probe on the same features scores 0.80–0.86. The ranking (probe < head < oracle) is the same on every backbone.
+### 1. The evidence survives every backbone we tried
 
-2. **Medical images lose more.** On chest X-rays (DINOv2) the global probe scores 0.58 where the oracle scores 0.88–0.94. On LUNA16 CT slices the probe scores 0.61 at every nodule size, against 0.95 for the oracle. A radiology-specific backbone (RAD-DINO) raises both numbers but leaves the gap. Our explanation: a photo's surroundings hint at what is in it, but every chest X-ray looks like a chest. A control that reads only the patches *outside* the box scores the same as the global probe, so on small targets the global vector is reading the scene, not the object.
+```mermaid
+%%{init: {"xyChart": {"height": 320}, "themeVariables": {"xyChart": {"plotColorPalette": "#7c5cdb, #10a37f, #f28c28"}}}}%%
+xychart-beta
+    title "COCO objects under 0.1% of the image, 224 px"
+    x-axis ["DINOv2", "CLIP", "SigLIP", "DINO"]
+    y-axis "AUROC" 0.75 --> 1.0
+    bar [0.973, 0.935, 0.934, 0.900]
+    bar [0.899, 0.910, 0.872, 0.824]
+    bar [0.862, 0.838, 0.847, 0.804]
+```
 
-3. **Higher resolution helps the oracle, not the global probe.** Going from 224 to 448 px lifts the COCO oracle from 0.973 to 0.994 and the chest X-ray oracle to 0.96–0.98. The global probe barely moves (0.862 both times on COCO; at most +0.02 on X-rays). A small object covers more patches at higher resolution, but it is still the same fraction of the image, and the fraction is what an average sees.
+🟪 Oracle · 🟩 Attention head · 🟧 Best global probe <sub>(bars are layered, not stacked)</sub>
 
-4. **The attention head recovers part of the loss without box labels.** On COCO it reaches 0.90 against 0.86 for the probe, about a third of the gap. On chest X-rays at 448 px it reaches 0.77 (DINOv2) and 0.80 (RAD-DINO), still short of the oracle's 0.96–0.98. Trained on NIH labels and tested on a separate set of radiologist boxes (ChestX-Det10), it still beats the probe: 0.77 vs 0.70 and 0.83 vs 0.80.
+Read each bar from the bottom up. Orange is what the standard recipe gets, green is what the attention head adds, and purple is what is still left behind. The order is the same on all four backbones, whether trained on images alone (DINOv2, DINO) or with text (CLIP, SigLIP), so the loss comes from pooling, not from any one model. DINOv2 has the most evidence in its features and leaves the most unused.
 
-5. **There is no shortcut around resolution.** Distilling a 448 px model into a 224 px one gains at most 0.01. Running the unchanged 224 px head on 448 px features gains 0.04 of the 0.05 a full 448 px head gets. The extra information comes from the higher-resolution input, not from a better read-out of the low-resolution features.
-
-### COCO by backbone
-
-Objects smaller than 0.1 % of the image, 224 px, attention heads averaged over three seeds.
+<details>
+<summary>Exact numbers</summary>
 
 | Backbone | CLS probe | Mean probe | Attention head | Oracle | Lost to pooling |
 |:---|---:|---:|---:|---:|---:|
@@ -57,10 +81,112 @@ Objects smaller than 0.1 % of the image, 224 px, attention heads averaged over t
 | SigLIP ViT-B/16 | 0.824 | 0.847 | 0.872 (multi-scale 0.878) | 0.934 | 0.087 |
 | DINO ViT-B/16 | 0.804 | 0.798 | 0.824 (multi-scale 0.822) | 0.900 | 0.096 |
 
+Attention heads are seed 0. Over three seeds they average 0.893 (DINOv2), 0.892 (CLIP) and 0.875 (SigLIP). Every other column is in `results/`.
+
+</details>
+
+### 2. What the global vector keeps is the scene
+
+<img src="report/figures/perclass__dinov2_vitb14_reg__res224.png" width="460" alt="Per-class AUROC on small COCO objects: mean probe against oracle">
+
+Each dot is one of the 41 COCO classes with at least 10 small instances (under 0.3 % of the image). Every dot sits above the diagonal, so the oracle beats the global probe on every class. How far above depends on the scene. Objects that can turn up anywhere score poorly with the global probe (banana 0.46, motorcycle 0.61, suitcase 0.66). Objects whose surroundings give them away score near 1.0 (tennis racket, kite), because a tennis court already implies a racket. The attention head helps most where the probe is worst: it lifts banana from 0.46 to 0.90.
+
+A control makes this direct. Train the oracle on the patches **outside** the box instead of inside. On COCO objects under 0.1 % this scores 0.862, exactly the mean probe's score. Without the object's own patches you get the same answer, so on small objects the global vector is mostly reading the background.
+
+### 3. Medical images lose more, because there is no scene to lean on
+
+Every chest X-ray shows a chest, so the background says nothing about the finding. The global probe has nothing to fall back on.
+
+```mermaid
+%%{init: {"xyChart": {"height": 320}, "themeVariables": {"xyChart": {"plotColorPalette": "#7c5cdb, #3b82f6, #f28c28, #9ca3af"}}}}%%
+xychart-beta
+    title "NIH chest X-ray, DINOv2, 224 px (5-fold CV, 880 boxed images)"
+    x-axis "Lesion area as a share of the image" ["0.3-1%", "1-3%", "3-10%", "over 10%"]
+    y-axis "AUROC" 0.4 --> 1.0
+    line [0.911, 0.936, 0.927, 0.884]
+    line [0.639, 0.650, 0.685, 0.673]
+    line [0.612, 0.630, 0.680, 0.689]
+    line [0.5, 0.5, 0.5, 0.5]
+```
+
+🟪 Oracle · 🟦 CLS probe · 🟧 Mean probe · ⬜ chance <sub>(the 0.1–0.3 % bin holds a single finding and is left out)</sub>
+
+On COCO the read-outs come together for large objects. On X-rays they never do: the gap is 0.2–0.3 at **every** lesion size, including enlarged hearts and large effusions. The radiology-specific RAD-DINO backbone raises both lines (oracle 0.95–0.97) but leaves the gap.
+
+```mermaid
+%%{init: {"xyChart": {"height": 320}, "themeVariables": {"xyChart": {"plotColorPalette": "#7c5cdb, #3b82f6, #f28c28, #a0522d, #9ca3af"}}}}%%
+xychart-beta
+    title "LUNA16 CT slices, DINOv2, 224 px (5-fold CV, 2,507 slices)"
+    x-axis "Nodule diameter" ["0-5 mm", "5-8 mm", "8-12 mm", "12-20 mm", "over 20 mm"]
+    y-axis "AUROC" 0.4 --> 1.0
+    line [0.935, 0.942, 0.969, 0.960, 0.967]
+    line [0.607, 0.624, 0.613, 0.632, 0.459]
+    line [0.614, 0.624, 0.585, 0.632, 0.501]
+    line [0.616, 0.625, 0.579, 0.634, 0.490]
+    line [0.5, 0.5, 0.5, 0.5, 0.5]
+```
+
+🟪 Oracle · 🟦 CLS probe · 🟧 Mean probe · 🟫 Outside-the-box control · ⬜ chance
+
+Every lung nodule is smaller than one patch. The oracle scores 0.94–0.97 at every size. The global probes score about 0.61 at every size, and the outside-the-box control traces the same line, so whatever the global vector knows comes from the rest of the slice, not the nodule. (Above 20 mm the probes fall below chance. These are 80 slices of large masses, and the nodule-free slices they are compared with come from the same scans and share the same anatomy.)
+
+### 4. More pixels help read-outs that pick patches, not global averages
+
+```mermaid
+%%{init: {"xyChart": {"height": 320, "width": 520}, "themeVariables": {"xyChart": {"plotColorPalette": "#7c5cdb, #10a37f, #f28c28, #3b82f6"}}}}%%
+xychart-beta
+    title "COCO objects under 0.1%, DINOv2"
+    x-axis ["224 px input", "448 px input"]
+    y-axis "AUROC" 0.8 --> 1.0
+    line [0.973, 0.994]
+    line [0.873, 0.921]
+    line [0.853, 0.858]
+    line [0.824, 0.828]
+```
+
+🟪 Oracle · 🟩 Attention head · 🟧 Mean probe · 🟦 CLS probe <sub>(all trained on the same 5,000 images)</sub>
+
+Doubling the input size gives four times as many patches. The oracle (+0.02) and the attention head (+0.05) can use them. The global probes gain less than 0.01. A small object covers more patches at 448 px, but it is still the same share of the image, and an average only sees the share. Chest X-rays behave the same way. At 448 px the oracle improves most on the smallest lesions (0.90 → 0.98 with DINOv2), the head gains 0.04, and the global probes gain at most 0.02.
+
+### 5. The attention head learns where to look from image labels alone
+
+![Attention of the head on small COCO objects](report/figures/attention_examples.png)
+
+Top row: COCO test images with the true box (each object under 0.3 % of the image). Bottom row: where the head puts its weight. It was never shown a box, yet it finds the traffic light, the baseball glove and the clock.
+
+![Attention of the head on small chest X-ray findings](report/figures/attention_examples_cxr.png)
+
+On X-rays it lands on both nodules and the mass and comes close on the effusion, but misses the pneumothorax and the atelectasis. That fits the numbers: at 448 px the head reaches 0.77 (DINOv2) and 0.80 (RAD-DINO), well short of the oracle (0.92–0.98).
+
+What it learns carries over to new annotators. Trained on NIH labels and tested on ChestX-Det10, a separate set of 8,339 radiologist boxes, the head beats the global probe on both backbones (0.77 vs 0.70 on DINOv2, 0.83 vs 0.80 on RAD-DINO).
+
+### 6. There is no shortcut around resolution
+
+```mermaid
+%%{init: {"xyChart": {"height": 320, "width": 760, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#10a37f"}}}}%%
+xychart-beta
+    title "Attention head, COCO objects under 0.1%"
+    x-axis ["224 px head", "distilled 224 px head", "224 px head on 448 px features", "448 px head"]
+    y-axis "AUROC" 0.85 --> 0.93
+    bar [0.873, 0.884, 0.909, 0.921]
+```
+
+Can a cheap 224 px head learn what a 448 px head knows? Distilling the bigger model into it recovers about a quarter of the gain (+0.01). Running the **unchanged** 224 px head on 448 px features, with no training at all, recovers three quarters (+0.04 of +0.05). The extra information is in the higher-resolution input, not in a cleverer reading of the low-resolution features. If small objects matter, spend the budget on resolution and a patch-level read-out, not on a better probe of the pooled vector. On X-rays, distillation gains nothing (0.72–0.74 against a 0.73 baseline).
+
+## Will pooling hurt my task?
+
+The repository includes a check that predicts the loss before you label anything, from the token grid and the typical object size:
+
+```bash
+.venv/bin/python -m lip.eval.deploy_check --grid 16 --target-frac 0.002
+```
+
+For an object covering 0.2 % of the image on a 16 × 16 grid (half a patch), it predicts 0.89 AUROC for a global probe on natural images and 0.97 for a patch-level read-out. To confirm the gap on your own data you need about 200 boxed test images for natural photos, or about 50 for radiographs, where the gap is larger.
+
 ## Limitations
 
-- On X-rays the attention head is still well below the oracle (0.80 vs 0.96–0.98 at 448 px).
-- LUNA16 uses 2D slices from two of its ten subsets, not full 3D scans.
+- On X-rays the attention head is still well below the oracle (RAD-DINO at 448 px: 0.80 vs 0.96–0.98).
+- LUNA16 uses 2D slices from two of its ten subsets, not full 3D scans, and the head had too little data to train well there.
 - Saving high-resolution features takes about 255 GB of disk and two days of GPU time on one laptop.
 - We only tested plain ViT-B backbones.
 
