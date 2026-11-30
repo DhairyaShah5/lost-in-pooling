@@ -132,3 +132,12 @@ Tests: `.venv/bin/python -m pytest -q` (59 tests on synthetic data, no download 
 
 File formats, bins, metric and result schema: `docs/CONTRACTS.md`. Plan and decisions: `docs/PLAN.md`.
 Progress checklist: `TODO.md`. Committed results live in `results/` (JSON + per-image test scores).
+
+
+## Future Work
+
+* **Closing the weak-to-oracle gap:** Bridging the remaining gap between image-level attention heads and the box-level oracle (e.g., 0.80 vs 0.98 on 448 px radiographs) via sparse attention regularisation, multi-instance top-$k$ token selection, or minimal point-level supervision.
+* **Adaptive foveated zoom:** Using a coarse 224 px attention pass to propose candidate regions and selectively extracting 448 px tokens only around high-saliency patches, avoiding the compute and 255 GB storage cost of full high-resolution token caching.
+* **Hierarchical and non-ViT architectures:** Measuring whether native multi-scale encoders (Swin, ConvNeXt, EVA-02) and multimodal Vision-Language Models exhibit the same pooling blindness curve on sub-patch targets, or if early spatial downsampling discards small-object evidence prior to the final layer.
+* **Volumetric 3D token pooling:** Extending the LUNA16 2D slice evaluation to full 3D CT sub-volumes to test whether cross-slice attention recovers small pulmonary nodules without slice-level label leakage.
+* **Parameter-efficient backbone adaptation:** Testing whether lightweight spatial adapters or LoRA applied to the final transformer blocks can sharpen patch token separability when frozen representations still bottleneck the oracle ceiling.
