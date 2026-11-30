@@ -29,43 +29,43 @@ Frozen vision transformers are deployed as \textbf{one pooled vector} per image 
 On \textbf{identical cached tokens}, swap only the read-out: CLS, mean, max, an \textbf{oracle} that pools the ground-truth region, max-MIL, and a \textbf{gated attention head} trained from image-level labels only. Measure per-class AUROC stratified by the relative size of the largest instance: the \emph{blindness curve}.
 \end{block}
 \begin{block}{Blindness curve, COCO val2017, DINOv2 ViT-B/14}
-\centering\includegraphics[width=0.95\textwidth]{blindness_curve__dinov2_vitb14_reg__res224.pdf}
+\centering\includegraphics[width=0.95\textwidth]{blindness_curve__dinov2_vitb14_reg__res224.pdf}\par\vspace{0.5ex}\raggedright
 \small Global read-outs fall from 0.99 AUROC on large targets to 0.84--0.86 on sub-patch ones; the oracle on the same tokens stays at 0.97. The attention head (no boxes) reaches 0.89 (0.90 multi-scale); mAP 0.73 $\rightarrow$ 0.80 (0.82).
 \end{block}
 \begin{block}{Same pattern on four backbones}
-\centering\includegraphics[width=0.98\textwidth]{cross_backbone__res224.pdf}
+\centering\includegraphics[width=0.98\textwidth]{cross_backbone__res224.pdf}\par\vspace{0.5ex}\raggedright
 \small DINOv2, CLIP, SigLIP, DINO ViT-B/16: global read-outs 0.80--0.86 on sub-patch targets, oracles 0.90--0.97, heads in between on every backbone. The 16 px self-supervised model keeps the least small-object evidence, so patch size is not what decides it. Three seeds per read-out.
+\end{block}
+\begin{block}{Context-only control}
+\small Pool only the tokens \emph{outside} the box, with the oracle's own probe. On sub-patch targets it scores \textbf{0.862}, the mean probe's 0.862 exactly (CLIP 0.854 vs 0.838, SigLIP 0.856 vs 0.847): a global read-out on a sub-patch target does no better than a read-out forbidden to see the target. The oracle, which sees only what this control cannot, is 0.973.
 \end{block}
 \end{column}
 % ---------------------------------------------------------------- column 2
 \begin{column}{0.31\textwidth}
 \begin{block}{Where does the head look?}
-\centering\includegraphics[width=0.98\textwidth]{attention_examples.png}
+\centering\includegraphics[width=0.98\textwidth]{attention_examples.png}\par\vspace{0.5ex}\raggedright
 \small Attention mass inside the ground-truth box is 12 to 24 times chance on small targets. Classes that global pooling loses are those with unpredictable scenes; the per-class oracle gap tracks a context score (Spearman $-0.98$).
 \end{block}
 \begin{block}{Mechanism: token fraction, not patches}
-\centering\includegraphics[width=0.85\textwidth]{patch_units__dinov2_vitb14_reg.pdf}
+\centering\includegraphics[width=0.85\textwidth]{patch_units__dinov2_vitb14_reg.pdf}\par\vspace{0.5ex}\raggedright
 \small 224, 336 and 448 px on the same images. The oracle's curves coincide in \emph{patch} units; global pooling orders itself by \emph{token fraction}: at 448 px a small object is the same share of four times as many tokens, and the probe does not improve.
 \end{block}
-\begin{block}{Context-only control}
-\small Pool only the tokens \emph{outside} the box, with the oracle's own probe. On sub-patch targets it scores \textbf{0.862}, the mean probe's 0.862 exactly (CLIP 0.854 vs 0.838, SigLIP 0.856 vs 0.847): a global read-out on a sub-patch target does no better than a read-out forbidden to see the target. The oracle, which sees only what this control cannot, is 0.973.
-\end{block}
 \begin{block}{A pre-deployment check}
-\centering\includegraphics[width=0.98\textwidth]{deploy_check.pdf}
+\centering\includegraphics[width=0.98\textwidth]{deploy_check.pdf}\par\vspace{0.5ex}\raggedright
 \small Global AUROC is a logistic function of token fraction (within 0.02 across resolutions; leave-one-backbone-out error $\le 0.012$); the radiograph offset is the missing scene prior. 200 boxed images detect the sub-patch gap on COCO, 50 on radiographs. \texttt{python -m lip.eval.deploy\_check --grid 16 --target-frac 0.002}
+\end{block}
+\begin{block}{Tiled-teacher distillation}
+\small Can a 224 px head be taught what a 448 px head sees? Two teachers (the 224 px head tiled over the four quadrants of the 448 px tokens, and the head trained at 448 px) and a 224 px student trained with the label loss plus the teacher's probabilities, three seeds, radiographs: baseline $0.73\pm0.02$ overall and $0.61\pm0.04$ on 0.1--0.3\% lesions, teacher $0.77\pm0.01$ / $0.72\pm0.01$, students $0.74\pm0.02$ / $0.58\pm0.03$ and $0.72\pm0.01$ / $0.63\pm0.05$. Nothing moves off the baseline, and inference-time tiling ($4\times$ compute) does not either. On COCO (5k training images) the teacher is 0.92 on sub-patch targets vs.\ $0.87\pm0.01$ for the baseline: tiling the unchanged 224 px head over the 448 px tokens recovers 3/4 of that (0.91) with no training, the students 0.01 or less. The extra evidence is not in the 224 px tokens, so it has to be bought at the encoder's input.
 \end{block}
 \end{column}
 % ---------------------------------------------------------------- column 3
 \begin{column}{0.31\textwidth}
 \begin{block}{Radiographs: the cliff reappears}
-\centering\includegraphics[width=0.8\textwidth]{blindness_curve__dinov2_vitb14_reg__res224_cxr.pdf}
+\centering\includegraphics[width=0.8\textwidth]{blindness_curve__dinov2_vitb14_reg__res224_cxr.pdf}\par\vspace{0.5ex}\raggedright
 \small NIH ChestX-ray14, 880 boxed images: cross-validated global probes 0.58 vs oracle 0.88--0.94 on the same tokens; image-level probes 0.70; the attention head $0.73\pm0.02$. RAD-DINO raises both sides (oracle 0.95--0.97, probes 0.77) without closing the gap. At 448 px on the full cache the head gains 0.04 ($0.77\pm0.01$), the global probes 0.01; on RAD-DINO at 448 px the head ($0.80\pm0.01$) and the mean probe (0.81) tie overall but the head leads in every size bin ($+0.12$ at 0.1--0.3\%). ChestX-Det10 (3,543 images re-annotated by three radiologists, 10 findings): the same cliff on 5.4$\times$ the boxes (global 0.56--0.69 vs oracle 0.91--0.93 under 0.3\% of the frame), and the NIH-trained head transfers to the new annotators better than the probes do: 0.74 vs 0.69 at 224 px, 0.77 vs 0.70 at 448 px (RAD-DINO 0.83 vs 0.80).
 \end{block}
-\begin{block}{Tiled-teacher distillation}
-\small Can a 224 px head be taught what a 448 px head sees? Two teachers (the 224 px head tiled over the four quadrants of the 448 px tokens, and the head trained at 448 px) and a 224 px student trained with the label loss plus the teacher's probabilities, three seeds, radiographs: baseline $0.73\pm0.02$ overall and $0.61\pm0.04$ on 0.1--0.3\% lesions, teacher $0.77\pm0.01$ / $0.72\pm0.01$, students $0.74\pm0.02$ / $0.58\pm0.03$ and $0.72\pm0.01$ / $0.63\pm0.05$. Nothing moves off the baseline, and inference-time tiling ($4\times$ compute) does not either. On COCO (5k training images) the teacher is 0.92 on sub-patch targets vs.\ $0.87\pm0.01$ for the baseline: tiling the unchanged 224 px head over the 448 px tokens recovers 3/4 of that (0.91) with no training, the students 0.01 or less. The extra evidence is not in the 224 px tokens, so it has to be bought at the encoder's input.
-\end{block}
 \begin{block}{LUNA16 slices}
-\centering\includegraphics[width=0.8\textwidth]{luna_curve__dinov2_vitb14_reg__res224.pdf}
+\centering\includegraphics[width=0.8\textwidth]{luna_curve__dinov2_vitb14_reg__res224.pdf}\par\vspace{0.5ex}\raggedright
 \small LUNA16 CT (subsets 0--1: 178 scans, 2,507 lung-window slices, 1,439 with a nodule): every nodule is a sub-patch target (median 0.05\% of the frame). Cross-validated global probes score 0.61 AUROC at every diameter from 3 to 20 mm, the context-only control 0.61, the oracle on the same tokens 0.95 (0.94 under 5 mm): the closest replication of the motivating study. The head, with only 1,330 training slices, does not beat the probes ($0.59\pm0.06$): recovery needs training images this arm does not have. At 448 px the oracle reaches 0.99 at every diameter while the global probes move from 0.61 to 0.64.
 \end{block}
 \begin{block}{Take-aways}
@@ -73,7 +73,7 @@ On \textbf{identical cached tokens}, swap only the read-out: CLS, mean, max, an 
 \item The loss is at pooling: identical tokens, different read-out, 0.11 AUROC apart on sub-patch targets.
 \item Global pooling tracks the \emph{fraction} of tokens a target occupies; resolution alone does not fix it.
 \item A head trained from image-level labels recovers part of the gap and looks at the object.
-\item Without a scene prior (radiographs) the loss is a cliff; the check above predicts it from target size and token grid.
+\item Without a scene prior (radiographs) the loss is a cliff; the pre-deployment check predicts it from target size and token grid.
 \end{itemize}
 \end{block}
 \end{column}
